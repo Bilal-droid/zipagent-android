@@ -36,6 +36,8 @@
     <string name="completed">Extraction complete</string>
     <string name="failed">Extraction failed</string>
     <string name="restore_partial">Restore partial archive</string>
+    <string name="search_hint">Search files or ZIPs…</string>
+    <string name="search_action">Find</string>
     <string name="about_title">About ZipAgent</string>
     <string name="about_text">ZipAgent extracts ZIP, 7z, TAR and compressed TAR archives in place. It removes each finished part of the archive as it goes, so a large archive needs only room for the files it holds.\n\nOpen source, MIT or Apache-2.0. Powered by zipagent-core 0.1.16.\n\nCrash reports (device/app info, stack trace and recent log) are sent automatically to mrbons465@gmail.com to help fix bugs.</string>
 </resources>
