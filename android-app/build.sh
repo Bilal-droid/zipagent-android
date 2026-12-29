@@ -26,6 +26,8 @@ JAVAC="${JAVAC:-javac}"
 JAVA="${JAVA:-java}"
 KEYSTORE="${KEYSTORE:-$APP/keystore/debug.keystore}"
 ENGINE="${ENGINE:-$SRC/target/release/zipagent}"
+VERSION_CODE="${VERSION_CODE:-2}"
+VERSION_NAME="${VERSION_NAME:-0.1.17}"
 
 if [ "$1" = "rust" ] || [ "$1" = "all" ]; then
   (cd "$SRC" && cargo build --release -p zipagent --features android-storage)
@@ -38,9 +40,9 @@ if [ "$1" = "app" ] || [ "$1" = "all" ]; then
   $QEMU "$BT/aapt2" compile --dir res -o build/res.zip
   $QEMU "$BT/aapt2" link -o build/unsigned.apk -I "$AJ" --manifest AndroidManifest.xml \
     -R build/res.zip --java build/gen --auto-add-overlay \
-    --min-sdk-version 26 --target-sdk-version 34 --version-code 1 --version-name 0.1.16
+    --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
   LD_PRELOAD=$PRELOAD "$JAVAC" -source 8 -target 8 -classpath "$AJ" -d build/classes \
-    build/gen/dev/zipagent/android/R.java src/dev/zipagent/android/MainActivity.java
+    build/gen/dev/zipagent/android/R.java src/dev/zipagent/android/*.java
   LD_PRELOAD=$PRELOAD "$JAVA" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release \
     --min-api 26 --lib "$AJ" --output build/dex build/classes/dev/zipagent/android/*.class
   cp "$ENGINE" build/lib/arm64-v8a/libzipagent.so

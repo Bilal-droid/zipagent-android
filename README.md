@@ -4,11 +4,15 @@ A native Android wrapper for **[ZipAgent 0.1.16](https://github.com/Manan-Khanna
 
 > I've got Zip Agent working on Android thanks to AI that let us do it. This app is still in its first version, please wait for updates.
 
+## What's new in 0.1.17
+
+- **Crash reports:** if the app or extraction engine crashes, a report is saved on the phone. On the next launch (or right after an engine crash) the app shows it, lets you edit it, and **Email report** opens your email app addressed to `mrbons465@gmail.com`. Reports are only sent after you review them and press send in your email app. Nothing is uploaded automatically.
+
 This repository contains:
 
 | Path | What it is |
 | --- | --- |
-| `dist/zipagent-android-0.1.16.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
+| `dist/zipagent-android-0.1.17.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
 | `android-app/` | Source of the Android wrapper (Java, layouts, resources, build scripts, debug keystore) |
 | `patches/zipagent-android-support.patch` | Exact diff of the changes made to ZipAgent 0.1.16 for Android |
 | Everything else | The patched ZipAgent 0.1.16 Rust source tree (same MIT / Apache-2.0 / UnRAR licenses as upstream) |
@@ -18,9 +22,9 @@ This repository contains:
 
 ## Download and install
 
-1. Download the APK: **[`dist/zipagent-android-0.1.16.apk`](dist/zipagent-android-0.1.16.apk)**  
+1. Download the APK: **[`dist/zipagent-android-0.1.17.apk`](dist/zipagent-android-0.1.17.apk)**  
    (or use the [latest release](https://github.com/Bilal-droid/zipagent-android/releases/latest)).
-2. SHA-256: `f3ad3d700136b9ff41bb9ae942174c473fc5a2a2baa0b3f67d11c72c42894dfa`
+2. SHA-256: `240652e461a750ef6c51494cb96a57d0c51e3227d04e9e8161a266deb6f1d8d2`
 3. Open the APK on an Android 8.0+ (API 26+) **arm64** phone and allow installation from unknown sources when Android asks.
 4. Open **ZipAgent**, tap **Allow access** and grant **All files access** (Android 11+). The app needs this to read archives and extract next to them.
 5. Browse to an archive (starting folder is `Download`), tap it, choose options, tap **Extract**.
@@ -42,6 +46,7 @@ The APK is signed with the Android debug key (`android-app/keystore/debug.keysto
 - **Formats that cannot be extracted in place** (for example some `tar.xz` streams) are retried automatically with **Keep archive**.
 - **Stop** pauses an extraction after saving progress; running the same extraction again resumes it.
 - Result screen shows completion status, output folder, whether the archive was removed or kept, and the full log.
+- **Crash reports:** Java crashes and unexpected extraction-engine exits are saved locally with the app version, Android version, device model, stack trace or exit code, and the last extraction log. The next time the app opens you can review/edit the report and tap **Email report** to send it to `mrbons465@gmail.com`, or copy/dismiss it.
 
 ---
 
@@ -68,7 +73,9 @@ The Android app runs a static Rust-built `zipagent` engine as a native process a
 | `crates/cli/src/main.rs` | Added `PlainProgress`: when `ZIPAGENT_PLAIN_PROGRESS` is set, emits machine-readable lines `\x1eZIPAGENT-PROGRESS <done> <total> <prefix>` on stderr. It reports the starting byte count, throttled updates while extracting, and a **final 100% line on success** (`finish()`), which the app needs to fill its progress overlay. Fixed a borrow/move issue by cloning the progress object. |
 | `crates/cli/Cargo.toml` | Enabled the `termination` feature on `ctrlc` so the engine turns `SIGTERM` (from the app's **Stop** button) into the normal pause path and exits with code 130 after saving progress. |
 
-### 3. Android app fixes (`android-app/src/dev/zipagent/android/MainActivity.java`)
+### 3. Android app fixes (`android-app/src/dev/zipagent/android/`)
+
+- **Crash reporting (new in 0.1.17):** `ZipAgentApp` installs `CrashReporter` globally in `attachBaseContext`. Uncaught Java exceptions are written to `files/pending-crash.txt` before the normal crash handler runs; unexpected engine exit codes (signals or unknown codes) are recorded with the last extraction log. `MainActivity` shows an editable report dialog on the next launch or immediately after an engine crash, with **Email report** (addressed to `mrbons465@gmail.com`, falling back to the Android share sheet when no email app handles `mailto:`), **Copy**, and **Dismiss**.
 
 - **Startup crash fixed:** `extractOverlay` was declared as `FrameLayout` while the layout is a `LinearLayout`, causing a `ClassCastException` at `onCreate()`. The field and cast are now `LinearLayout`.
 - **State directory:** sets `ZIPAGENT_STATE_DIR` to the app's private `files/state` folder.
@@ -114,7 +121,7 @@ cd android-app
 ANDROID_SDK=/path/to/Android/Sdk ./build.sh app
 ```
 
-Useful overrides: `ZIPAGENT_SRC`, `BUILD_TOOLS`, `ANDROID_JAR`, `JAVA`, `JAVAC`, `ENGINE`, `KEYSTORE`, `QEMU`, `LD_PRELOAD_FIX`. See the header of `android-app/build.sh`.
+Useful overrides: `ZIPAGENT_SRC`, `BUILD_TOOLS`, `ANDROID_JAR`, `JAVA`, `JAVAC`, `ENGINE`, `KEYSTORE`, `QEMU`, `LD_PRELOAD_FIX`, `VERSION_CODE`, `VERSION_NAME`. See the header of `android-app/build.sh`.
 
 ---
 
