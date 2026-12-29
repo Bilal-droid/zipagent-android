@@ -3,6 +3,8 @@ package dev.zipagent.android;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -184,6 +186,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(LanguageManager.wrap(newBase));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
@@ -312,7 +319,7 @@ public class MainActivity extends Activity {
                 if (!ensureStorageAccess()) return;
                 File dir = new File(Environment.getExternalStorageDirectory(), "Download");
                 if (dir.isDirectory()) navigateTo(dir);
-                else Toast.makeText(MainActivity.this, "Download folder not found", Toast.LENGTH_SHORT).show();
+                else Toast.makeText(MainActivity.this, R.string.download_not_found, Toast.LENGTH_SHORT).show();
             }
         });
         chipStorage.setOnClickListener(new View.OnClickListener() {
@@ -381,7 +388,7 @@ public class MainActivity extends Activity {
                 try {
                     startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), REQ_STORAGE);
                 } catch (Exception e2) {
-                    Toast.makeText(this, "Open Settings > Apps > ZipAgent > Permissions to allow file access", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, R.string.settings_permission_toast, Toast.LENGTH_LONG).show();
                 }
             }
         } else {
@@ -477,7 +484,7 @@ public class MainActivity extends Activity {
         if (dir == null) return;
         File abs = dir.getAbsoluteFile();
         if (!abs.exists() || !abs.isDirectory()) {
-            Toast.makeText(this, "Folder not available", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.folder_unavailable, Toast.LENGTH_SHORT).show();
             return;
         }
         if (isAppDir(abs)) {
@@ -563,7 +570,8 @@ public class MainActivity extends Activity {
         } else if (browseRoot != null && isAppDir(currentDir)) {
             String rel = currentDir.getAbsolutePath().substring(browseRoot.getAbsolutePath().length());
             if (rel.startsWith("/")) rel = rel.substring(1);
-            pathText.setText(rel.isEmpty() ? "App storage" : "App storage / " + rel.replace("/", " / "));
+            String appStorage = getString(R.string.app_storage);
+            pathText.setText(rel.isEmpty() ? appStorage : appStorage + " / " + rel.replace("/", " / "));
         } else {
             String p = currentDir.getAbsolutePath();
             String r = root.getAbsolutePath();
@@ -589,20 +597,20 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         if (searchMode) {
             if (indexScanning && entries.isEmpty()) {
-                sb.append("Searching…");
+                sb.append(getString(R.string.searching_inline));
             } else {
-                sb.append(entries.size()).append(entries.size() == 1 ? " result" : " results");
-                if (indexScanning) sb.append(" · searching…");
-                if (searchTruncated && !indexScanning) sb.append(" · showing first ").append(MAX_SEARCH_RESULTS);
+                sb.append(getString(entries.size() == 1 ? R.string.result_count : R.string.results_count, entries.size()));
+                if (indexScanning) sb.append(" · ").append(getString(R.string.searching_more));
+                if (searchTruncated && !indexScanning) sb.append(" · ").append(getString(R.string.showing_first, MAX_SEARCH_RESULTS));
             }
         } else if (!readable) {
-            sb.append("Not accessible");
+            sb.append(getString(R.string.not_accessible));
         } else if (entries.isEmpty()) {
             sb.append("");
         } else {
-            sb.append(dirs).append(dirs == 1 ? " folder" : " folders");
-            sb.append(" · ").append(archives).append(archives == 1 ? " archive" : " archives");
-            if (others > 0) sb.append(" · ").append(others).append(others == 1 ? " file" : " files");
+            sb.append(getString(dirs == 1 ? R.string.folder_count : R.string.folders_count, dirs));
+            sb.append(" · ").append(getString(archives == 1 ? R.string.archive_count : R.string.archives_count, archives));
+            if (others > 0) sb.append(" · ").append(getString(others == 1 ? R.string.file_count : R.string.files_count, others));
         }
         statsText.setText(sb.toString());
 
@@ -611,18 +619,18 @@ public class MainActivity extends Activity {
         if (empty) {
             if (searchMode) {
                 if (indexScanning) {
-                    emptyTitle.setText("Searching…");
-                    emptyHint.setText("Results appear as files are found.");
+                    emptyTitle.setText(R.string.searching_title);
+                    emptyHint.setText(R.string.searching_hint);
                 } else if (lastSearchQuery.isEmpty()) {
-                    emptyTitle.setText("No archives found");
-                    emptyHint.setText("No supported archives were found on this phone.");
+                    emptyTitle.setText(R.string.no_archives_title);
+                    emptyHint.setText(R.string.no_archives_hint);
                 } else {
-                    emptyTitle.setText("No matches");
-                    emptyHint.setText("Try a shorter name, or leave the search empty to find every archive.");
+                    emptyTitle.setText(R.string.no_matches_title);
+                    emptyHint.setText(R.string.no_matches_hint);
                 }
             } else if (!readable) {
-                emptyTitle.setText("Can't open this folder");
-                emptyHint.setText("Android does not allow reading this folder.");
+                emptyTitle.setText(R.string.folder_unreadable_title);
+                emptyHint.setText(R.string.folder_unreadable_hint);
             } else {
                 emptyTitle.setText(R.string.empty_folder);
                 emptyHint.setText(R.string.empty_folder_hint);
@@ -633,9 +641,10 @@ public class MainActivity extends Activity {
     private void showMoreMenu() {
         PopupMenu popup = new PopupMenu(this, moreButton);
         popup.getMenu().add(0, 1, 0, R.string.refresh);
-        popup.getMenu().add(0, 4, 1, "Search files");
-        popup.getMenu().add(0, 2, 2, getString(R.string.about_title));
-        popup.getMenu().add(0, 3, 3, "Buy me a coffee");
+        popup.getMenu().add(0, 4, 1, getString(R.string.menu_search_files));
+        popup.getMenu().add(0, 5, 2, getString(R.string.language_title));
+        popup.getMenu().add(0, 2, 3, getString(R.string.about_title));
+        popup.getMenu().add(0, 3, 4, getString(R.string.menu_buy_coffee));
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
@@ -655,6 +664,9 @@ public class MainActivity extends Activity {
                 } else if (item.getItemId() == 4) {
                     focusSearchBar();
                     return true;
+                } else if (item.getItemId() == 5) {
+                    showLanguageDialog();
+                    return true;
                 }
                 return false;
             }
@@ -662,11 +674,31 @@ public class MainActivity extends Activity {
         popup.show();
     }
 
+    private void showLanguageDialog() {
+        final String[] codes = LanguageManager.CODES;
+        final String current = LanguageManager.getLanguage(this);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(R.string.language_title);
+        builder.setSingleChoiceItems(LanguageManager.NAMES, LanguageManager.indexOf(current),
+                new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        if (!codes[which].equals(LanguageManager.getLanguage(MainActivity.this))) {
+                            LanguageManager.setLanguage(MainActivity.this, codes[which]);
+                            recreate();
+                        }
+                    }
+                });
+        builder.setNegativeButton(R.string.cancel, null);
+        builder.show();
+    }
+
     private void openDonationPage() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DONATION_URL)));
         } catch (Exception e) {
-            Toast.makeText(this, "Could not open the donation page", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.donation_open_error, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -958,7 +990,7 @@ public class MainActivity extends Activity {
         if (generation != searchGeneration || isFinishing() || isDestroyed()) return;
         searchMode = true;
         searchTruncated = truncated;
-        searchTitle = query.isEmpty() ? "All archives" : "Search: " + query;
+        searchTitle = query.isEmpty() ? getString(R.string.search_all_archives) : getString(R.string.search_prefix, query);
         entries.clear();
         for (File f : files) {
             String name = f.getName();
@@ -1008,13 +1040,13 @@ public class MainActivity extends Activity {
         if (s.endsWith(".zip")) return "ZIP";
         if (s.endsWith(".7z")) return "7z";
         if (s.endsWith(".rar") || s.matches(".*\\.part\\d+\\.rar")) return "RAR";
-        if (s.endsWith(".exe")) return "Self-extracting ZIP";
+        if (s.endsWith(".exe")) return getString(R.string.self_extracting_zip);
         if (s.endsWith(".gz")) return "GZIP";
         if (s.endsWith(".bz2")) return "BZIP2";
         if (s.endsWith(".xz")) return "XZ";
         if (s.endsWith(".zst")) return "ZST";
-        if (s.endsWith(".001")) return "Split archive";
-        return "Archive";
+        if (s.endsWith(".001")) return getString(R.string.split_archive);
+        return getString(R.string.archive);
     }
 
     private static String humanSize(long bytes) {
@@ -1041,14 +1073,14 @@ public class MainActivity extends Activity {
     private String detailFor(Entry e) {
         String base;
         if (e.dir) {
-            base = "Folder";
+            base = getString(R.string.folder);
         } else {
             String date = dateFormat.format(new Date(e.modified));
             if (e.archive) {
                 base = e.typeLabel + " · " + humanSize(e.size) + " · " + date;
-                if (e.journal) base += " · Resume available";
+                if (e.journal) base += " · " + getString(R.string.resume_available);
             } else {
-                base = "File · " + humanSize(e.size) + " · " + date;
+                base = getString(R.string.file) + " · " + humanSize(e.size) + " · " + date;
             }
         }
         if (searchMode && e.file != null) {
@@ -1111,8 +1143,8 @@ public class MainActivity extends Activity {
         autoKeepTried = false;
         if (enginePath == null) {
             new AlertDialog.Builder(this)
-                    .setTitle("Engine missing")
-                    .setMessage("The extraction engine is missing from this installation. Reinstall ZipAgent.")
+                    .setTitle(R.string.engine_missing_title)
+                    .setMessage(R.string.engine_missing_message)
                     .setPositiveButton(R.string.ok, null)
                     .show();
             return;
@@ -1145,7 +1177,7 @@ public class MainActivity extends Activity {
         });
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Extraction options");
+        builder.setTitle(R.string.extraction_options_title);
         builder.setView(view);
         builder.setNegativeButton(R.string.cancel, null);
         builder.setPositiveButton(R.string.extract, null);
@@ -1165,7 +1197,7 @@ public class MainActivity extends Activity {
                 }
                 String freeText = freeInput.getText().toString().trim().replace(',', '.');
                 if (freeText.isEmpty()) {
-                    error.setText("Enter the free space to keep, such as 2 or 0.5");
+                    error.setText(R.string.free_space_empty_error);
                     error.setVisibility(View.VISIBLE);
                     return;
                 }
@@ -1176,7 +1208,7 @@ public class MainActivity extends Activity {
                     gb = -1;
                 }
                 if (Double.isNaN(gb) || Double.isInfinite(gb) || gb < 0 || gb > 9000) {
-                    error.setText("Reserved free space must be between 0 and 9000 GB");
+                    error.setText(R.string.free_space_range_error);
                     error.setVisibility(View.VISIBLE);
                     return;
                 }
@@ -1221,7 +1253,7 @@ public class MainActivity extends Activity {
         progressBar.setIndeterminate(true);
         progressPercent.setText("");
         progressBytes.setText("");
-        elapsedText.setText("Elapsed 00:00");
+        elapsedText.setText(R.string.elapsed_zero);
         extractArchiveName.setText(j.archive.getName());
         stopButton.setText(R.string.stop);
         stopButton.setBackgroundResource(R.drawable.bg_button_stop);
@@ -1267,7 +1299,7 @@ public class MainActivity extends Activity {
             p = pb.start();
         } catch (IOException e) {
             running = false;
-            showResult("error", getString(R.string.failed), "Could not start the engine: " + e.getMessage());
+            showResult("error", getString(R.string.failed), getString(R.string.engine_start_error, e.getMessage()));
             return;
         }
         proc = p;
@@ -1427,7 +1459,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (!running) return;
             long ms = SystemClock.elapsedRealtime() - startElapsed;
-            elapsedText.setText("Elapsed " + formatDuration(ms));
+            elapsedText.setText(getString(R.string.elapsed_label, formatDuration(ms)));
             ui.postDelayed(this, 1000);
         }
     };
@@ -1441,16 +1473,15 @@ public class MainActivity extends Activity {
 
         if (code == 0) {
             if (job != null && job.restore) {
-                successResult("Archive restored", restoreDetail(elapsed));
+                successResult(getString(R.string.archive_restored_title), restoreDetail(elapsed));
             } else {
                 successResult(getString(R.string.completed), successDetail(elapsed));
             }
             return;
         }
         if (stoppedRequested) {
-            String detail = job != null && job.restore
-                    ? "Restore was interrupted. Run it again to finish restoring the archive."
-                    : "Progress is saved. Run the same extraction again to continue where it left off.";
+            String detail = getString(job != null && job.restore
+                    ? R.string.restore_interrupted_detail : R.string.progress_saved_detail);
             showResult("paused", getString(R.string.stopped), detail, elapsed);
             return;
         }
@@ -1459,25 +1490,24 @@ public class MainActivity extends Activity {
             return;
         }
         if (code == 130) {
-            String detail = job != null && job.restore
-                    ? "Restore was interrupted. Run it again to finish restoring the archive."
-                    : "Progress is saved. Run the same extraction again to continue where it left off.";
+            String detail = getString(job != null && job.restore
+                    ? R.string.restore_interrupted_detail : R.string.progress_saved_detail);
             showResult("paused", getString(R.string.stopped), detail, elapsed);
             return;
         }
         if (code == 6) {
-            showResult("warning", "Completed with damaged entries",
-                    "Some damaged entries were skipped and saved with a .damaged suffix where anything could be recovered. See the log for the full list.", elapsed);
+            showResult("warning", getString(R.string.completed_damaged_title),
+                    getString(R.string.completed_damaged_detail), elapsed);
             return;
         }
         if (code == 3) {
-            showResult("error", "Not enough free space",
-                    "Free up space on the phone, then run the same extraction again. Progress is saved and it will continue.", elapsed);
+            showResult("error", getString(R.string.not_enough_space_title),
+                    getString(R.string.not_enough_space_detail), elapsed);
             return;
         }
         if (code == 4) {
-            showResult("error", "Archive is damaged",
-                    "The archive could not be read safely and no files were removed. Check the log for details. You can retry with 'Skip damaged entries' enabled.", elapsed);
+            showResult("error", getString(R.string.archive_damaged_title),
+                    getString(R.string.archive_damaged_detail), elapsed);
             return;
         }
         if (code == 1 && conflictDetected) {
@@ -1489,20 +1519,21 @@ public class MainActivity extends Activity {
             autoKeepTried = true;
             Job retry = job.copy();
             retry.keepArchive = true;
-            appendLog("This archive format cannot be extracted in place. Retrying and keeping the original archive.");
+            appendLog(getString(R.string.auto_keep_log));
             startJob(retry);
             return;
         }
         if (code != 1) {
             CrashReporter.recordEngineCrash(this, code, logBuffer.toString());
             showResult("error", getString(R.string.failed),
-                    "The extraction engine stopped unexpectedly (exit code " + code + "). Crash details were recorded automatically.", elapsed);
+                    getString(R.string.engine_stopped_error, code), elapsed);
             return;
         }
         if (job != null && job.restore) {
-            showResult("error", "Restore failed", "The archive was not changed. See the log for details.", elapsed);
+            showResult("error", getString(R.string.restore_failed_title),
+                    getString(R.string.restore_failed_detail), elapsed);
         } else {
-            showResult("error", getString(R.string.failed), "The archive was left as safe as the engine could manage. See the log for details. Run the same extraction again to continue or retry.", elapsed);
+            showResult("error", getString(R.string.failed), getString(R.string.extraction_failed_detail), elapsed);
         }
     }
 
@@ -1510,16 +1541,16 @@ public class MainActivity extends Activity {
         String out = findOutputDir();
         StringBuilder sb = new StringBuilder();
         if (out != null && !out.isEmpty()) {
-            sb.append("Files are in:\n").append(out);
+            sb.append(getString(R.string.files_are_in, out));
         } else {
-            sb.append("Files are next to the archive.");
+            sb.append(getString(R.string.files_next_to_archive));
         }
         if (logBuffer.indexOf("The archive was kept.") >= 0) {
-            sb.append("\nThe archive was kept.");
+            sb.append("\n").append(getString(R.string.archive_kept));
         } else if (logBuffer.indexOf("The archive was removed.") >= 0) {
-            sb.append("\nThe archive was removed as its files were extracted.");
+            sb.append("\n").append(getString(R.string.archive_removed));
         }
-        sb.append("\nFinished in ").append(formatDuration(elapsed)).append('.');
+        sb.append("\n").append(getString(R.string.finished_in, formatDuration(elapsed)));
         return sb.toString();
     }
 
@@ -1527,11 +1558,11 @@ public class MainActivity extends Activity {
         String out = findPhraseAfter("Extracted files remain in ", ".");
         if (out == null) out = findPhraseAfter("Files are in ", ".");
         StringBuilder sb = new StringBuilder();
-        sb.append("The archive is a standard archive again.");
+        sb.append(getString(R.string.archive_standard_again));
         if (out != null && !out.isEmpty()) {
-            sb.append("\nExtracted files remain in:\n").append(out);
+            sb.append("\n").append(getString(R.string.extracted_files_remain_in, out));
         }
-        sb.append("\nFinished in ").append(formatDuration(elapsed)).append('.');
+        sb.append("\n").append(getString(R.string.finished_in, formatDuration(elapsed)));
         return sb.toString();
     }
 
@@ -1624,10 +1655,11 @@ public class MainActivity extends Activity {
             resultTitle.setTextColor(getColor(R.color.error));
         }
         if (elapsed >= 0) {
-            elapsedText.setText(("success".equals(kind) ? "Finished in " : "Stopped after ") + formatDuration(elapsed));
+            elapsedText.setText(getString("success".equals(kind)
+                    ? R.string.finished_in_label : R.string.stopped_after_label, formatDuration(elapsed)));
         } else {
             long ms = SystemClock.elapsedRealtime() - startElapsed;
-            elapsedText.setText("Finished in " + formatDuration(ms));
+            elapsedText.setText(getString(R.string.finished_in_label, formatDuration(ms)));
         }
         progressBar.setIndeterminate(false);
         stopButton.setText(R.string.done);
@@ -1652,21 +1684,21 @@ public class MainActivity extends Activity {
         wrap.addView(input, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle(wrong ? "Wrong password" : "Password required");
+        b.setTitle(wrong ? R.string.wrong_password_title : R.string.password_required_title);
         b.setMessage(wrong
-                ? "That password did not open the archive. Try again."
-                : "This archive is encrypted. Enter its password to extract it.");
+                ? R.string.wrong_password_message
+                : R.string.password_required_message);
         b.setView(wrap);
         b.setCancelable(false);
-        b.setNegativeButton(R.string.cancel, (d, which) -> showResult("error", "Password required",
-                "The archive was not changed. Extract it again and enter the password."));
+        b.setNegativeButton(R.string.cancel, (d, which) -> showResult("error",
+                getString(R.string.password_required_title), getString(R.string.password_required_detail)));
         b.setPositiveButton(R.string.ok, null);
         final AlertDialog dialog = b.create();
         dialog.setOnShowListener(d -> {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String pw = input.getText().toString();
                 if (pw.isEmpty()) {
-                    input.setError("Enter the password");
+                    input.setError(getString(R.string.enter_password_error));
                     return;
                 }
                 dialog.dismiss();
@@ -1680,32 +1712,30 @@ public class MainActivity extends Activity {
 
     private void askConflict() {
         final boolean hadSkip = job != null && job.skipDamaged;
-        String msg = "Some files in the destination already exist.\n\n"
-                + "Replace: move the existing files to a backup folder and extract the archive's copies instead.\n\n"
-                + "Skip existing: keep the files already there; the archive's copies are discarded.";
+        String msg = getString(R.string.files_exist_message);
         if (hadSkip) {
-            msg += "\n\nSkipping damaged entries cannot be combined with replacing or skipping existing files, so it will be turned off for this extraction.";
+            msg += "\n\n" + getString(R.string.files_exist_message_skip);
         }
         AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Files already exist");
+        b.setTitle(R.string.files_exist_title);
         b.setMessage(msg);
         b.setCancelable(false);
-        b.setPositiveButton("Replace", (d, which) -> {
+        b.setPositiveButton(R.string.replace_button, (d, which) -> {
             Job retry = job.copy();
             retry.replace = true;
             retry.skipExisting = false;
             if (hadSkip) retry.skipDamaged = false;
             startJob(retry);
         });
-        b.setNeutralButton("Skip existing", (d, which) -> {
+        b.setNeutralButton(R.string.skip_existing_button, (d, which) -> {
             Job retry = job.copy();
             retry.skipExisting = true;
             retry.replace = false;
             if (hadSkip) retry.skipDamaged = false;
             startJob(retry);
         });
-        b.setNegativeButton(R.string.cancel, (d, which) -> showResult("error", "Extraction cancelled",
-                "Existing files were left untouched and the archive was not changed."));
+        b.setNegativeButton(R.string.cancel, (d, which) -> showResult("error",
+                getString(R.string.extraction_cancelled_title), getString(R.string.extraction_cancelled_detail)));
         b.show();
     }
 
@@ -1713,9 +1743,9 @@ public class MainActivity extends Activity {
         if (running) {
             if (stoppedRequested) return;
             new AlertDialog.Builder(this)
-                    .setTitle("Stop extraction?")
-                    .setMessage("Progress is saved. Run the same extraction again to continue where it left off.")
-                    .setNegativeButton("Keep extracting", null)
+                    .setTitle(R.string.stop_extraction_title)
+                    .setMessage(R.string.stop_extraction_message)
+                    .setNegativeButton(R.string.keep_extracting_button, null)
                     .setPositiveButton(R.string.stop, (d, which) -> stopProcess())
                     .show();
             return;

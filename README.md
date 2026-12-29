@@ -4,16 +4,18 @@ A native Android wrapper for **[ZipAgent 0.1.16](https://github.com/Manan-Khanna
 
 > I've got Zip Agent working on Android thanks to AI that let us do it. This app is still in its first version, please wait for updates.
 
-## What's new in 0.1.21
+## What's new in 0.1.23
 
-- **Live search while typing:** just type any word in the search bar and matching files appear immediately as you write. There is **no search popup** and no need to wait or tap Find: tapping the bar starts a background index of the phone, partial results stream into the list, and every new letter filters the cached index instantly. Leave the bar empty and tap **Find** to list every archive.
-- **Liquid-glass search bar:** a frosted glass search bar sits in the header. Tap it and it changes shape: it expands, the corners reshape, the accent border lights up, and the keyboard opens. Results include the folder path; archives open straight into the extraction dialog. **Back** or **Up** returns to the folder you were browsing.
-- **Automatic crash reports:** if the app or extraction engine crashes, a report is saved and **sent automatically** to `mrbons465@gmail.com` through FormSubmit (`formsubmit.co`). There is no crash dialog and you do not need an email app. The report includes app version, Android/device details, stack trace or engine exit code, and the recent log (which may include file names/paths). If the phone is offline or sending fails, the report stays saved and is retried on a later launch. FormSubmit requires a one-time activation click by the recipient before automatic delivery starts.
+- **10 languages, including Kurdish Sorani:** open **More → Language** and choose English, کوردیی سۆرانی, Kurdî (Kurmancî), العربية, فارسی, Türkçe, Deutsch, Français, Español, or Русский. The whole interface switches immediately — menus, buttons, dialogs, status messages, extraction results and errors — and the app remembers your choice.
+- **Built with AI for big archives:** this app was built with AI. It extracts archives *in place* and deletes finished archive data part by part while it works, so unzipping a big ZIP does **not** need twice the free space — only room for the files it keeps.
+- **Live search while typing:** matched files appear as you type in the glass search bar, with no popup or waiting; results stream from a cached background index.
+- **Automatic crash reports:** crashes and unexpected extraction-engine exits are saved and sent automatically to `mrbons465@gmail.com` through FormSubmit (`formsubmit.co`); failed sends are retried on a later launch. FormSubmit requires a one-time activation click by the recipient before automatic delivery starts.
+
 This repository contains:
 
 | Path | What it is |
 | --- | --- |
-| `dist/zipagent-android-0.1.21.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
+| `dist/zipagent-android-0.1.23.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
 | `android-app/` | Source of the Android wrapper (Java, layouts, resources, build scripts, debug keystore) |
 | `patches/zipagent-android-support.patch` | Exact diff of the changes made to ZipAgent 0.1.16 for Android |
 | Everything else | The patched ZipAgent 0.1.16 Rust source tree (same MIT / Apache-2.0 / UnRAR licenses as upstream) |
@@ -34,9 +36,9 @@ The wrapper and all modifications are released under **MIT OR Apache-2.0**, the 
 
 ## Download and install
 
-1. Download the APK: **[`dist/zipagent-android-0.1.21.apk`](dist/zipagent-android-0.1.21.apk)**  
+1. Download the APK: **[`dist/zipagent-android-0.1.23.apk`](dist/zipagent-android-0.1.23.apk)**  
    (or use the [latest release](https://github.com/Bilal-droid/zipagent-android/releases/latest)).
-2. SHA-256: `dcb64ab89df5b222d787802c19d6df572f8101d2baf7e3a4436f038c24afaf87`
+2. SHA-256: `8ab907c6536ed793282e4c5eb8a10d7213cb72254141e0fea38e3085f7d781b1`
 3. Open the APK on an Android 8.0+ (API 26+) **arm64** phone and allow installation from unknown sources when Android asks.
 4. Open **ZipAgent**, tap **Allow access** and grant **All files access** (Android 11+). The app needs this to read archives and extract next to them.
 5. Browse to an archive (starting folder is `Download`), tap it, choose options, tap **Extract**.
@@ -45,6 +47,7 @@ The APK is signed with the Android debug key (`android-app/keystore/debug.keysto
 
 ### What the app can do
 
+- **Language menu:** **More → Language** switches the entire UI between 10 languages (English, Kurdish Sorani, Kurdish Kurmanji, Arabic, Persian, Turkish, German, French, Spanish, Russian); the choice is saved and restored on the next launch.
 - Browse internal storage; supported archives are detected automatically.
 - **Search files:** use the liquid-glass search bar in the header. Type any file name and results update live while you write; leave it empty and tap **Find** to list every supported archive; results show where each file is stored.
 - Extract **ZIP, 7z, TAR, gzip, bzip2, xz, zstd and split archives** in place, with a live percentage, byte counter and log.
@@ -89,6 +92,7 @@ The Android app runs a static Rust-built `zipagent` engine as a native process a
 ### 3. Android app fixes (`android-app/src/dev/zipagent/android/`)
 
 - **Automatic crash reporting (new in 0.1.19):** `ZipAgentApp` installs `CrashReporter` globally in `attachBaseContext` and calls `retryPending()` on launch. Uncaught Java exceptions are written to `files/pending-crash.txt`; the handler then attempts an HTTPS POST to the FormSubmit AJAX endpoint (`https://formsubmit.co/ajax/mrbons465@gmail.com`) on a worker thread and waits up to 4 seconds before the normal crash handler ends the process. Unexpected engine exit codes are saved with the last extraction log and uploaded asynchronously. Uploads use the new `android.permission.INTERNET` permission and include `Origin`/`Referer` headers required by FormSubmit. `pending-crash.txt` is deleted only after a success response; failed uploads are retried on a later launch with a 30-minute attempt throttle. There is no crash dialog and no email-app intent. FormSubmit requires a one-time activation click by the recipient before it delivers submissions.
+- **Language support (new in 0.1.23):** the **More → Language** dialog uses `LanguageManager` with 10 BCP-47 language tags (`en`, `ckb`, `kmr`, `ar`, `fa`, `tr`, `de`, `fr`, `es`, `ru`), single-choice native language names, and a saved preference in SharedPreferences. `MainActivity.attachBaseContext()` wraps the base context with a `LocaleList`-configured context so Android loads the matching `values-*/strings.xml` resources; selecting a language calls `recreate()` to apply it immediately.
 - **Live search while typing (new in 0.1.21):** the search bar has a `TextWatcher` with a 120 ms debounce. Focusing the bar starts a background file index (`ZipAgentSearchIndex`); the scanner prioritizes the `Download` folder, skips hidden entries and `Android/data` / `Android/obb`, and appends files in batches of 500 so partial results stream into the list. Matching runs on a snapshot of the cached index in a background thread with a generation counter that discards stale results; archives are listed first, capped at 300 results, 100,000 indexed files, and 20,000 folders. There is no `ProgressDialog` or blocking popup: inline status reads `Searching…` and updates live as files are found. Clearing the query returns to the folder; Refresh rebuilds the index, Back/Up exits search mode, and **More -> Search files** focuses the bar.
 - **Search and glass bar (new in 0.1.20):** the header has a frosted `searchBar` drawn by `LiquidGlassDrawable` (translucent gradient, gloss, sheen, animated accent border, rounded elevation outline). Focusing the `searchInput` runs a `ValueAnimator` that grows the bar from 46dp to 58dp, removes its 12dp side margins, changes the corner radius from 23dp to 16dp, shifts the border from white to purple, and scales the Find button. Results show the parent folder path. Tapping an archive opens the extraction dialog; tapping another file opens its folder. An empty query with **Find** lists all archives; a non-empty query matches any file name and sorts archives first.
 - **Startup crash fixed:** `extractOverlay` was declared as `FrameLayout` while the layout is a `LinearLayout`, causing a `ClassCastException` at `onCreate()`. The field and cast are now `LinearLayout`.
