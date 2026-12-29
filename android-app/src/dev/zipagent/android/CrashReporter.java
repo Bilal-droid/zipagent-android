@@ -1,48 +1,63 @@
 package dev.zipagent.android;
 
-import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageInfo;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
-import android.widget.Toast;
+import android.util.Log;
+
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 final class CrashReporter {
+    private static final String TAG = "ZipAgentCrash";
     private static final String FILE_NAME = "pending-crash.txt";
+    private static final String ATTEMPT_FILE = "pending-crash.attempt";
     static final String DEVELOPER_EMAIL = "mrbons465@gmail.com";
+    private static final String UPLOAD_URL = "https://formsubmit.co/ajax/" + DEVELOPER_EMAIL;
+    private static final String ORIGIN = "https://github.com";
+    private static final String REFERER = "https://github.com/Bilal-droid/zipagent-android";
     private static final int MAX_REPORT_CHARS = 30000;
     private static final int MAX_LOG_CHARS = 6000;
+    private static final int CONNECT_TIMEOUT_MS = 2000;
+    private static final int READ_TIMEOUT_MS = 3500;
+    private static final long CRASH_UPLOAD_WAIT_MS = 4000;
+    private static final long RETRY_INTERVAL_MS = 30 * 60 * 1000L;
     private static volatile String recentLog = "";
+    private static boolean pendingSending;
 
     private CrashReporter() {
     }
 
     static void install(Context context) {
-        final Context app = context;
+        final Context app = appContext(context);
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override
             public void uncaughtException(Thread thread, Throwable error) {
+                String report = null;
                 try {
-                    save(app, buildReport(app, "App crash", thread.getName(), error, null));
+                    report = buildReport(app, "App crash", thread.getName(), error, null);
+                    save(app, report);
                 } catch (Throwable ignored) {
+                }
+                if (report != null && uploadWithWait(report)) {
+                    clearPendingIfMatches(app, report);
                 }
                 if (previous != null) {
                     previous.uncaughtException(thread, error);
@@ -60,6 +75,7 @@ final class CrashReporter {
 
     static void recordEngineCrash(Context context, int exitCode, String log) {
         try {
+            Context app = appContext(context);
             String signal = "";
             if (exitCode > 128 && exitCode <= 159) {
                 signal = " (signal " + (exitCode - 128) + ")";
@@ -68,17 +84,186 @@ final class CrashReporter {
             if (log != null && !log.isEmpty()) {
                 details += "\n\nLast extraction log:\n" + trimLog(log);
             }
-            save(context, buildReport(context, "Extraction engine crash", "engine", null, details));
+            String report = buildReport(app, "Extraction engine crash", "engine", null, details);
+            save(app, report);
+            markAttempt(app);
+            sendPendingAsync(app);
         } catch (Throwable ignored) {
         }
     }
 
-    static boolean hasPending(Context context) {
-        File file = pendingFile(context);
-        return file.isFile() && file.length() > 0;
+    static void retryPending(Context context) {
+        final Context app = appContext(context);
+        final File file = pendingFile(app);
+        if (!file.isFile() || file.length() == 0) return;
+        File attempt = attemptFile(app);
+        if (attempt.isFile() && System.currentTimeMillis() - attempt.lastModified() < RETRY_INTERVAL_MS) {
+            return;
+        }
+        markAttempt(app);
+        sendPendingAsync(app);
     }
 
-    static String readPending(Context context) {
+    private static void sendPendingAsync(final Context app) {
+        synchronized (CrashReporter.class) {
+            if (pendingSending) return;
+            pendingSending = true;
+        }
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String report = readPending(app);
+                    if (report == null || report.trim().isEmpty()) return;
+                    if (upload(report)) {
+                        clearPendingIfMatches(app, report);
+                        Log.i(TAG, "Crash report sent automatically");
+                    } else {
+                        Log.w(TAG, "Crash report upload failed; will retry");
+                    }
+                } catch (Throwable error) {
+                    Log.w(TAG, "Crash report upload failed", error);
+                } finally {
+                    synchronized (CrashReporter.class) {
+                        pendingSending = false;
+                    }
+                }
+            }
+        }, "ZipAgentCrashUpload");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static boolean uploadWithWait(final String report) {
+        final boolean[] sent = new boolean[]{false};
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                sent[0] = upload(report);
+            }
+        }, "ZipAgentCrashUploadSync");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            worker.join(CRASH_UPLOAD_WAIT_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return sent[0];
+    }
+
+    private static boolean upload(String report) {
+        HttpURLConnection connection = null;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("_subject", subjectFor(report));
+            payload.put("_captcha", "false");
+            payload.put("_template", "box");
+            payload.put("message", report);
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+
+            connection = (HttpURLConnection) new URL(UPLOAD_URL).openConnection();
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setDoInput(true);
+            connection.setFixedLengthStreamingMode(body.length);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Origin", ORIGIN);
+            connection.setRequestProperty("Referer", REFERER);
+            connection.setRequestProperty("User-Agent", "ZipAgent-Android");
+
+            OutputStream out = connection.getOutputStream();
+            try {
+                out.write(body);
+            } finally {
+                out.close();
+            }
+
+            int code = connection.getResponseCode();
+            InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            String response = "";
+            if (in != null) {
+                try {
+                    response = new String(readAll(in), StandardCharsets.UTF_8);
+                } finally {
+                    in.close();
+                }
+            }
+            boolean ok = code >= 200 && code < 300 && isSuccessResponse(response);
+            if (!ok) {
+                String shortResponse = response.length() > 200 ? response.substring(0, 200) : response;
+                Log.w(TAG, "Crash report upload HTTP " + code + ": " + shortResponse);
+            }
+            return ok;
+        } catch (Throwable error) {
+            Log.w(TAG, "Crash report upload error: " + error.getClass().getSimpleName());
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static boolean isSuccessResponse(String response) {
+        if (response == null) return false;
+        try {
+            JSONObject object = new JSONObject(response);
+            Object success = object.opt("success");
+            return "true".equalsIgnoreCase(String.valueOf(success));
+        } catch (Exception e) {
+            return response.contains("\"success\":\"true\"") || response.contains("\"success\":true");
+        }
+    }
+
+    private static String subjectFor(String report) {
+        String subject = "ZipAgent crash report";
+        if (report.contains("Type: Extraction engine crash")) {
+            subject = "ZipAgent engine crash report";
+        } else if (report.contains("Type: App crash")) {
+            subject = "ZipAgent app crash report";
+        }
+        int start = report.indexOf("App: ");
+        if (start >= 0) {
+            int end = report.indexOf('\n', start);
+            if (end > start) {
+                subject += " (" + report.substring(start + 5, end) + ")";
+            }
+        }
+        return subject;
+    }
+
+    private static void markAttempt(Context context) {
+        try {
+            File attempt = attemptFile(context);
+            File dir = attempt.getParentFile();
+            if (dir != null) dir.mkdirs();
+            FileOutputStream out = new FileOutputStream(attempt);
+            try {
+                out.write(String.valueOf(System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            } finally {
+                out.close();
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static File pendingFile(Context context) {
+        return new File(appContext(context).getFilesDir(), FILE_NAME);
+    }
+
+    private static File attemptFile(Context context) {
+        return new File(appContext(context).getFilesDir(), ATTEMPT_FILE);
+    }
+
+    private static Context appContext(Context context) {
+        Context app = context.getApplicationContext();
+        return app != null ? app : context;
+    }
+
+    private static String readPending(Context context) {
         File file = pendingFile(context);
         if (!file.isFile()) return null;
         try {
@@ -88,57 +273,14 @@ final class CrashReporter {
         }
     }
 
-    static void clearPending(Context context) {
-        File file = pendingFile(context);
-        if (file.exists()) file.delete();
-    }
-
-    static boolean email(Context context, String report) {
-        Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
-        mail.putExtra(Intent.EXTRA_EMAIL, new String[]{DEVELOPER_EMAIL});
-        mail.putExtra(Intent.EXTRA_SUBJECT, "ZipAgent crash report");
-        mail.putExtra(Intent.EXTRA_TEXT, report);
-        try {
-            if (!(context instanceof Activity)) {
-                mail.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    private static void clearPendingIfMatches(Context context, String report) {
+        synchronized (CrashReporter.class) {
+            String current = readPending(context);
+            if (current != null && current.equals(report)) {
+                pendingFile(context).delete();
+                attemptFile(context).delete();
             }
-            context.startActivity(mail);
-            return true;
-        } catch (ActivityNotFoundException e) {
-            return share(context, report);
         }
-    }
-
-    static boolean share(Context context, String report) {
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_EMAIL, new String[]{DEVELOPER_EMAIL});
-        send.putExtra(Intent.EXTRA_SUBJECT, "ZipAgent crash report");
-        send.putExtra(Intent.EXTRA_TEXT, report);
-        Intent chooser = Intent.createChooser(send, "Send crash report");
-        if (!(context instanceof Activity)) {
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        }
-        try {
-            context.startActivity(chooser);
-            return true;
-        } catch (ActivityNotFoundException e) {
-            return false;
-        }
-    }
-
-    static void copy(Context context, String report) {
-        ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("ZipAgent crash report", report));
-            Toast.makeText(context, "Crash report copied", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private static File pendingFile(Context context) {
-        Context app = context.getApplicationContext();
-        if (app == null) app = context;
-        return new File(app.getFilesDir(), FILE_NAME);
     }
 
     private static void save(Context context, String report) throws IOException {
@@ -193,7 +335,8 @@ final class CrashReporter {
         if ("App crash".equals(kind) && log != null && !log.isEmpty()) {
             b.append("\n--- Last app log ---\n").append(trimLog(log)).append('\n');
         }
-        b.append("\nThis report is stored only on this phone until you share or dismiss it. Review it before sending.\n");
+        b.append("\nThis report is sent automatically to ").append(DEVELOPER_EMAIL)
+                .append(" so the crash can be fixed.\n");
         String report = b.toString();
         if (report.length() > MAX_REPORT_CHARS) {
             report = report.substring(0, MAX_REPORT_CHARS) + "\n... (truncated)\n";
@@ -223,15 +366,19 @@ final class CrashReporter {
     private static byte[] readAll(File file) throws IOException {
         FileInputStream in = new FileInputStream(file);
         try {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int n;
-            while ((n = in.read(buffer)) != -1) {
-                out.write(buffer, 0, n);
-            }
-            return out.toByteArray();
+            return readAll(in);
         } finally {
             in.close();
         }
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
     }
 }

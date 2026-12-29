@@ -4,15 +4,16 @@ A native Android wrapper for **[ZipAgent 0.1.16](https://github.com/Manan-Khanna
 
 > I've got Zip Agent working on Android thanks to AI that let us do it. This app is still in its first version, please wait for updates.
 
-## What's new in 0.1.17
+## What's new in 0.1.19
 
-- **Crash reports:** if the app or extraction engine crashes, a report is saved on the phone. On the next launch (or right after an engine crash) the app shows it, lets you edit it, and **Email report** opens your email app addressed to `mrbons465@gmail.com`. Reports are only sent after you review them and press send in your email app. Nothing is uploaded automatically.
+- **Automatic crash reports:** if the app or extraction engine crashes, a report is saved and **sent automatically** to `mrbons465@gmail.com` through FormSubmit (`formsubmit.co`). There is no crash dialog and you do not need an email app. The report includes app version, Android/device details, stack trace or engine exit code, and the recent log (which may include file names/paths). If the phone is offline or sending fails, the report stays saved and is retried on a later launch. FormSubmit requires a one-time activation click by the recipient before automatic delivery starts.
+- **Buy me a coffee:** the **More** menu (⋮) now has a **Buy me a coffee** item that opens <https://buymeacoffee.com/b1lal>. Buy Me a Coffee accepts Mastercard and other cards at checkout.
 
 This repository contains:
 
 | Path | What it is |
 | --- | --- |
-| `dist/zipagent-android-0.1.17.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
+| `dist/zipagent-android-0.1.19.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
 | `android-app/` | Source of the Android wrapper (Java, layouts, resources, build scripts, debug keystore) |
 | `patches/zipagent-android-support.patch` | Exact diff of the changes made to ZipAgent 0.1.16 for Android |
 | Everything else | The patched ZipAgent 0.1.16 Rust source tree (same MIT / Apache-2.0 / UnRAR licenses as upstream) |
@@ -22,9 +23,9 @@ This repository contains:
 
 ## Download and install
 
-1. Download the APK: **[`dist/zipagent-android-0.1.17.apk`](dist/zipagent-android-0.1.17.apk)**  
+1. Download the APK: **[`dist/zipagent-android-0.1.19.apk`](dist/zipagent-android-0.1.19.apk)**  
    (or use the [latest release](https://github.com/Bilal-droid/zipagent-android/releases/latest)).
-2. SHA-256: `240652e461a750ef6c51494cb96a57d0c51e3227d04e9e8161a266deb6f1d8d2`
+2. SHA-256: `62916264ed12ef176554355bb1e6658e44ffd22f299304b51f41df6275e84440`
 3. Open the APK on an Android 8.0+ (API 26+) **arm64** phone and allow installation from unknown sources when Android asks.
 4. Open **ZipAgent**, tap **Allow access** and grant **All files access** (Android 11+). The app needs this to read archives and extract next to them.
 5. Browse to an archive (starting folder is `Download`), tap it, choose options, tap **Extract**.
@@ -46,7 +47,8 @@ The APK is signed with the Android debug key (`android-app/keystore/debug.keysto
 - **Formats that cannot be extracted in place** (for example some `tar.xz` streams) are retried automatically with **Keep archive**.
 - **Stop** pauses an extraction after saving progress; running the same extraction again resumes it.
 - Result screen shows completion status, output folder, whether the archive was removed or kept, and the full log.
-- **Crash reports:** Java crashes and unexpected extraction-engine exits are saved locally with the app version, Android version, device model, stack trace or exit code, and the last extraction log. The next time the app opens you can review/edit the report and tap **Email report** to send it to `mrbons465@gmail.com`, or copy/dismiss it.
+- **Donate:** **More → Buy me a coffee** opens <https://buymeacoffee.com/b1lal> (Mastercard accepted by Buy Me a Coffee).
+- **Crash reports:** Java crashes and unexpected extraction-engine exits are saved and sent automatically to `mrbons465@gmail.com` (via FormSubmit) with the app version, Android version, device model, stack trace or exit code, and the last extraction log. No dialog or user action is needed; failed sends are retried on a later launch. Requires the Internet permission.
 
 ---
 
@@ -75,8 +77,8 @@ The Android app runs a static Rust-built `zipagent` engine as a native process a
 
 ### 3. Android app fixes (`android-app/src/dev/zipagent/android/`)
 
-- **Crash reporting (new in 0.1.17):** `ZipAgentApp` installs `CrashReporter` globally in `attachBaseContext`. Uncaught Java exceptions are written to `files/pending-crash.txt` before the normal crash handler runs; unexpected engine exit codes (signals or unknown codes) are recorded with the last extraction log. `MainActivity` shows an editable report dialog on the next launch or immediately after an engine crash, with **Email report** (addressed to `mrbons465@gmail.com`, falling back to the Android share sheet when no email app handles `mailto:`), **Copy**, and **Dismiss**.
-
+- **Automatic crash reporting (new in 0.1.19):** `ZipAgentApp` installs `CrashReporter` globally in `attachBaseContext` and calls `retryPending()` on launch. Uncaught Java exceptions are written to `files/pending-crash.txt`; the handler then attempts an HTTPS POST to the FormSubmit AJAX endpoint (`https://formsubmit.co/ajax/mrbons465@gmail.com`) on a worker thread and waits up to 4 seconds before the normal crash handler ends the process. Unexpected engine exit codes are saved with the last extraction log and uploaded asynchronously. Uploads use the new `android.permission.INTERNET` permission and include `Origin`/`Referer` headers required by FormSubmit. `pending-crash.txt` is deleted only after a success response; failed uploads are retried on a later launch with a 30-minute attempt throttle. There is no crash dialog and no email-app intent. FormSubmit requires a one-time activation click by the recipient before it delivers submissions.
+- **Donation menu item (new in 0.1.18):** the More popup menu opens <https://buymeacoffee.com/b1lal> in the browser. The link is the `DONATION_URL` constant in `MainActivity`.
 - **Startup crash fixed:** `extractOverlay` was declared as `FrameLayout` while the layout is a `LinearLayout`, causing a `ClassCastException` at `onCreate()`. The field and cast are now `LinearLayout`.
 - **State directory:** sets `ZIPAGENT_STATE_DIR` to the app's private `files/state` folder.
 - **Auto keep-archive retry:** if extraction fails with exit code 1 and the log contains `Run the command again with --keep-archive` (e.g. `tar.xz`), the app retries once with `--keep-archive` and tells the user in the log.

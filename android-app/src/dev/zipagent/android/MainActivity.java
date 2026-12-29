@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
     private static final int REQ_STORAGE = 4101;
     private static final int MAX_LOG_CHARS = 60000;
     private static final String PROGRESS_PREFIX = "\u001eZIPAGENT-PROGRESS ";
+    private static final String DONATION_URL = "https://buymeacoffee.com/b1lal";
 
     private ListView listView;
     private EntryAdapter adapter;
@@ -93,7 +94,6 @@ public class MainActivity extends Activity {
     private Job job;
     private long startElapsed;
     private boolean overlayVisible;
-    private boolean crashDialogVisible;
     private int runSeq;
 
     private static class Job {
@@ -248,7 +248,6 @@ public class MainActivity extends Activity {
         storageAllowed = hasStorageAccess();
         updatePermissionUi();
         navigateTo(storageAllowed ? defaultStartDir() : appFallbackDir());
-        showPendingCrashReport();
     }
 
     private boolean ensureStorageAccess() {
@@ -494,6 +493,7 @@ public class MainActivity extends Activity {
         PopupMenu popup = new PopupMenu(this, moreButton);
         popup.getMenu().add(0, 1, 0, R.string.refresh);
         popup.getMenu().add(0, 2, 1, getString(R.string.about_title));
+        popup.getMenu().add(0, 3, 2, "Buy me a coffee");
         popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
@@ -507,11 +507,22 @@ public class MainActivity extends Activity {
                             .setPositiveButton(R.string.ok, null)
                             .show();
                     return true;
+                } else if (item.getItemId() == 3) {
+                    openDonationPage();
+                    return true;
                 }
                 return false;
             }
         });
         popup.show();
+    }
+
+    private void openDonationPage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DONATION_URL)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open the donation page", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private boolean isArchiveName(String name) {
@@ -1008,8 +1019,7 @@ public class MainActivity extends Activity {
         if (code != 1) {
             CrashReporter.recordEngineCrash(this, code, logBuffer.toString());
             showResult("error", getString(R.string.failed),
-                    "The extraction engine stopped unexpectedly (exit code " + code + "). You can send a crash report to help fix this.", elapsed);
-            showPendingCrashReport();
+                    "The extraction engine stopped unexpectedly (exit code " + code + "). Crash details were recorded automatically.", elapsed);
             return;
         }
         if (job != null && job.restore) {
@@ -1017,64 +1027,6 @@ public class MainActivity extends Activity {
         } else {
             showResult("error", getString(R.string.failed), "The archive was left as safe as the engine could manage. See the log for details. Run the same extraction again to continue or retry.", elapsed);
         }
-    }
-
-    private void showPendingCrashReport() {
-        if (crashDialogVisible) return;
-        final String report = CrashReporter.readPending(this);
-        if (report == null || report.trim().isEmpty()) return;
-        crashDialogVisible = true;
-
-        final EditText input = new EditText(this);
-        input.setText(report);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        input.setTypeface(Typeface.MONOSPACE);
-        input.setGravity(Gravity.TOP | Gravity.START);
-        input.setSingleLine(false);
-        input.setHorizontallyScrolling(false);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setTextColor(getColor(R.color.text_primary));
-        input.setBackgroundResource(R.drawable.bg_input);
-        int pad = dp(12);
-        input.setPadding(pad, pad, pad, pad);
-        FrameLayout wrap = new FrameLayout(this);
-        int outer = dp(20);
-        wrap.setPadding(outer, dp(8), outer, dp(4));
-        wrap.addView(input, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
-        wrap.setFocusableInTouchMode(true);
-        wrap.requestFocus();
-
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Send crash report?");
-        b.setMessage("ZipAgent saved a crash report. You can edit it below. Tap Email report to send it to " + CrashReporter.DEVELOPER_EMAIL + ".");
-        b.setView(wrap);
-        b.setPositiveButton("Email report", null);
-        b.setNeutralButton("Copy", null);
-        b.setNegativeButton("Dismiss", (d, w) -> CrashReporter.clearPending(this));
-        final AlertDialog dialog = b.create();
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    Toast.makeText(MainActivity.this, "Crash report is empty", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (CrashReporter.email(MainActivity.this, text)) {
-                    CrashReporter.clearPending(MainActivity.this);
-                    dialog.dismiss();
-                } else {
-                    Toast.makeText(MainActivity.this, "No email or share app found", Toast.LENGTH_SHORT).show();
-                }
-            });
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-                CrashReporter.copy(MainActivity.this, input.getText().toString());
-                CrashReporter.clearPending(MainActivity.this);
-                dialog.dismiss();
-            });
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        });
-        dialog.setOnDismissListener(d -> crashDialogVisible = false);
-        dialog.show();
     }
 
     private String successDetail(long elapsed) {

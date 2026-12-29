@@ -9,4 +9,10 @@ public class ZipAgentApp extends Application {
         super.attachBaseContext(base);
         CrashReporter.install(this);
     }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        CrashReporter.retryPending(this);
+    }
 }
