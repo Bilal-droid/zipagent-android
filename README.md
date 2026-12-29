@@ -4,17 +4,16 @@ A native Android wrapper for **[ZipAgent 0.1.16](https://github.com/Manan-Khanna
 
 > I've got Zip Agent working on Android thanks to AI that let us do it. This app is still in its first version, please wait for updates.
 
-## What's new in 0.1.20
+## What's new in 0.1.21
 
-- **Liquid-glass search bar:** a frosted glass search bar now sits in the header. Tap it and it changes shape: it expands, the corners reshape, the accent border lights up, and the keyboard opens. Type a name and tap **Find** to search for any file, or leave it empty and tap **Find** to list every archive on the phone. Results include the folder path; archives open straight into the extraction dialog. **Back** or **Up** returns to the folder you were browsing.
+- **Live search while typing:** just type any word in the search bar and matching files appear immediately as you write. There is **no search popup** and no need to wait or tap Find: tapping the bar starts a background index of the phone, partial results stream into the list, and every new letter filters the cached index instantly. Leave the bar empty and tap **Find** to list every archive.
+- **Liquid-glass search bar:** a frosted glass search bar sits in the header. Tap it and it changes shape: it expands, the corners reshape, the accent border lights up, and the keyboard opens. Results include the folder path; archives open straight into the extraction dialog. **Back** or **Up** returns to the folder you were browsing.
 - **Automatic crash reports:** if the app or extraction engine crashes, a report is saved and **sent automatically** to `mrbons465@gmail.com` through FormSubmit (`formsubmit.co`). There is no crash dialog and you do not need an email app. The report includes app version, Android/device details, stack trace or engine exit code, and the recent log (which may include file names/paths). If the phone is offline or sending fails, the report stays saved and is retried on a later launch. FormSubmit requires a one-time activation click by the recipient before automatic delivery starts.
-- **Buy me a coffee:** the **More** menu (⋮) has a **Buy me a coffee** item that opens <https://buymeacoffee.com/b1lal>. Buy Me a Coffee accepts Mastercard and other cards at checkout.
-
 This repository contains:
 
 | Path | What it is |
 | --- | --- |
-| `dist/zipagent-android-0.1.20.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
+| `dist/zipagent-android-0.1.21.apk` | **Ready-to-install APK** (arm64-v8a, 13.3 MB) |
 | `android-app/` | Source of the Android wrapper (Java, layouts, resources, build scripts, debug keystore) |
 | `patches/zipagent-android-support.patch` | Exact diff of the changes made to ZipAgent 0.1.16 for Android |
 | Everything else | The patched ZipAgent 0.1.16 Rust source tree (same MIT / Apache-2.0 / UnRAR licenses as upstream) |
@@ -35,9 +34,9 @@ The wrapper and all modifications are released under **MIT OR Apache-2.0**, the 
 
 ## Download and install
 
-1. Download the APK: **[`dist/zipagent-android-0.1.20.apk`](dist/zipagent-android-0.1.20.apk)**  
+1. Download the APK: **[`dist/zipagent-android-0.1.21.apk`](dist/zipagent-android-0.1.21.apk)**  
    (or use the [latest release](https://github.com/Bilal-droid/zipagent-android/releases/latest)).
-2. SHA-256: `57e11957df1b31f3505bd55beac607d9170bd13575b38fea79cfd64760cca4ea`
+2. SHA-256: `dcb64ab89df5b222d787802c19d6df572f8101d2baf7e3a4436f038c24afaf87`
 3. Open the APK on an Android 8.0+ (API 26+) **arm64** phone and allow installation from unknown sources when Android asks.
 4. Open **ZipAgent**, tap **Allow access** and grant **All files access** (Android 11+). The app needs this to read archives and extract next to them.
 5. Browse to an archive (starting folder is `Download`), tap it, choose options, tap **Extract**.
@@ -47,7 +46,7 @@ The APK is signed with the Android debug key (`android-app/keystore/debug.keysto
 ### What the app can do
 
 - Browse internal storage; supported archives are detected automatically.
-- **Search files:** use the liquid-glass search bar in the header. Leave it empty to list every supported archive, or type any file name; results show where each file is stored.
+- **Search files:** use the liquid-glass search bar in the header. Type any file name and results update live while you write; leave it empty and tap **Find** to list every supported archive; results show where each file is stored.
 - Extract **ZIP, 7z, TAR, gzip, bzip2, xz, zstd and split archives** in place, with a live percentage, byte counter and log.
 - Options before extraction:
   - **Password** for encrypted archives (prompted automatically when needed; wrong passwords are reported and retried).
@@ -60,7 +59,6 @@ The APK is signed with the Android debug key (`android-app/keystore/debug.keysto
 - **Formats that cannot be extracted in place** (for example some `tar.xz` streams) are retried automatically with **Keep archive**.
 - **Stop** pauses an extraction after saving progress; running the same extraction again resumes it.
 - Result screen shows completion status, output folder, whether the archive was removed or kept, and the full log.
-- **Donate:** **More → Buy me a coffee** opens <https://buymeacoffee.com/b1lal> (Mastercard accepted by Buy Me a Coffee).
 - **Crash reports:** Java crashes and unexpected extraction-engine exits are saved and sent automatically to `mrbons465@gmail.com` (via FormSubmit) with the app version, Android version, device model, stack trace or exit code, and the last extraction log. No dialog or user action is needed; failed sends are retried on a later launch. Requires the Internet permission.
 
 ---
@@ -91,8 +89,8 @@ The Android app runs a static Rust-built `zipagent` engine as a native process a
 ### 3. Android app fixes (`android-app/src/dev/zipagent/android/`)
 
 - **Automatic crash reporting (new in 0.1.19):** `ZipAgentApp` installs `CrashReporter` globally in `attachBaseContext` and calls `retryPending()` on launch. Uncaught Java exceptions are written to `files/pending-crash.txt`; the handler then attempts an HTTPS POST to the FormSubmit AJAX endpoint (`https://formsubmit.co/ajax/mrbons465@gmail.com`) on a worker thread and waits up to 4 seconds before the normal crash handler ends the process. Unexpected engine exit codes are saved with the last extraction log and uploaded asynchronously. Uploads use the new `android.permission.INTERNET` permission and include `Origin`/`Referer` headers required by FormSubmit. `pending-crash.txt` is deleted only after a success response; failed uploads are retried on a later launch with a 30-minute attempt throttle. There is no crash dialog and no email-app intent. FormSubmit requires a one-time activation click by the recipient before it delivers submissions.
-- **Search and glass bar (new in 0.1.20):** the header has a frosted `searchBar` drawn by `LiquidGlassDrawable` (translucent gradient, gloss, sheen, animated accent border, rounded elevation outline). Focusing the `searchInput` runs a `ValueAnimator` that grows the bar from 46dp to 58dp, removes its 12dp side margins, changes the corner radius from 23dp to 16dp, shifts the border from white to purple, and scales the Find button. Searching runs on a background thread from internal storage, skipping hidden folders and `Android/data` / `Android/obb`, with a limit of 300 results and 20,000 folders. An empty query lists all archives; a non-empty query matches any file name and sorts archives first. Results show the parent folder path. Tapping an archive opens the extraction dialog; tapping another file opens its folder. Refresh reruns the search, Back/Up exits search mode, and **More -> Search files** focuses the bar.
-- **Donation menu item (new in 0.1.18):** the More popup menu opens <https://buymeacoffee.com/b1lal> in the browser. The link is the `DONATION_URL` constant in `MainActivity`.
+- **Live search while typing (new in 0.1.21):** the search bar has a `TextWatcher` with a 120 ms debounce. Focusing the bar starts a background file index (`ZipAgentSearchIndex`); the scanner prioritizes the `Download` folder, skips hidden entries and `Android/data` / `Android/obb`, and appends files in batches of 500 so partial results stream into the list. Matching runs on a snapshot of the cached index in a background thread with a generation counter that discards stale results; archives are listed first, capped at 300 results, 100,000 indexed files, and 20,000 folders. There is no `ProgressDialog` or blocking popup: inline status reads `Searching…` and updates live as files are found. Clearing the query returns to the folder; Refresh rebuilds the index, Back/Up exits search mode, and **More -> Search files** focuses the bar.
+- **Search and glass bar (new in 0.1.20):** the header has a frosted `searchBar` drawn by `LiquidGlassDrawable` (translucent gradient, gloss, sheen, animated accent border, rounded elevation outline). Focusing the `searchInput` runs a `ValueAnimator` that grows the bar from 46dp to 58dp, removes its 12dp side margins, changes the corner radius from 23dp to 16dp, shifts the border from white to purple, and scales the Find button. Results show the parent folder path. Tapping an archive opens the extraction dialog; tapping another file opens its folder. An empty query with **Find** lists all archives; a non-empty query matches any file name and sorts archives first.
 - **Startup crash fixed:** `extractOverlay` was declared as `FrameLayout` while the layout is a `LinearLayout`, causing a `ClassCastException` at `onCreate()`. The field and cast are now `LinearLayout`.
 - **State directory:** sets `ZIPAGENT_STATE_DIR` to the app's private `files/state` folder.
 - **Auto keep-archive retry:** if extraction fails with exit code 1 and the log contains `Run the command again with --keep-archive` (e.g. `tar.xz`), the app retries once with `--keep-archive` and tells the user in the log.

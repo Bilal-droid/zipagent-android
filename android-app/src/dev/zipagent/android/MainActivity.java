@@ -3,8 +3,6 @@ package dev.zipagent.android;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -19,8 +17,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private static final String DONATION_URL = "https://buymeacoffee.com/b1lal";
     private static final int MAX_SEARCH_RESULTS = 300;
     private static final int MAX_SEARCH_DIRS = 20000;
+    private static final int MAX_INDEX_FILES = 100000;
 
     private ListView listView;
     private EntryAdapter adapter;
@@ -102,10 +103,36 @@ public class MainActivity extends Activity {
     private String searchTitle = "";
     private String lastSearchQuery = "";
     private boolean searchTruncated;
-    private volatile boolean searchCancelled;
-    private ProgressDialog searchDialog;
+    private final Object fileIndexLock = new Object();
+    private final ArrayList<File> fileIndex = new ArrayList<>();
+    private volatile boolean indexScanning;
+    private volatile boolean indexTruncated;
+    private volatile boolean searchIndexCancelled;
+    private boolean indexStarted;
+    private int searchGeneration;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable liveSearchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            String query = searchInput.getText().toString().trim();
+            if (query.isEmpty()) {
+                if (searchMode) navigateTo(currentDir);
+                return;
+            }
+            if (!storageAllowed) return;
+            filterAndShow(query, false);
+        }
+    };
+    private final Runnable indexProgressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            if (searchMode) {
+                filterAndShow(lastSearchQuery, false);
+            }
+        }
+    };
     private final StringBuilder logBuffer = new StringBuilder();
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("MMM d, HH:mm", Locale.getDefault());
 
@@ -188,6 +215,22 @@ public class MainActivity extends Activity {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {
                 animateSearchBar(hasFocus, true);
+                if (hasFocus && storageAllowed) ensureSearchIndex();
+            }
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                ui.removeCallbacks(liveSearchRunnable);
+                ui.postDelayed(liveSearchRunnable, 120);
             }
         });
         searchBar.setOnClickListener(new View.OnClickListener() {
@@ -251,7 +294,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (searchMode) {
-                    runSearch(lastSearchQuery);
+                    restartSearch();
                 } else {
                     loadDir(currentDir);
                 }
@@ -471,6 +514,7 @@ public class MainActivity extends Activity {
         if (browseRoot == null) {
             browseRoot = isAppDir(dir) ? appFallbackDir() : exteralRoot();
         }
+        searchGeneration++;
         searchMode = false;
         searchTruncated = false;
         currentDir = dir.getAbsoluteFile();
@@ -544,8 +588,13 @@ public class MainActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder();
         if (searchMode) {
-            sb.append(entries.size()).append(entries.size() == 1 ? " result" : " results");
-            if (searchTruncated) sb.append(" · showing first ").append(MAX_SEARCH_RESULTS);
+            if (indexScanning && entries.isEmpty()) {
+                sb.append("Searching…");
+            } else {
+                sb.append(entries.size()).append(entries.size() == 1 ? " result" : " results");
+                if (indexScanning) sb.append(" · searching…");
+                if (searchTruncated && !indexScanning) sb.append(" · showing first ").append(MAX_SEARCH_RESULTS);
+            }
         } else if (!readable) {
             sb.append("Not accessible");
         } else if (entries.isEmpty()) {
@@ -561,8 +610,16 @@ public class MainActivity extends Activity {
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) {
             if (searchMode) {
-                emptyTitle.setText("No matches");
-                emptyHint.setText("Try a shorter name, or leave the search empty to find every archive.");
+                if (indexScanning) {
+                    emptyTitle.setText("Searching…");
+                    emptyHint.setText("Results appear as files are found.");
+                } else if (lastSearchQuery.isEmpty()) {
+                    emptyTitle.setText("No archives found");
+                    emptyHint.setText("No supported archives were found on this phone.");
+                } else {
+                    emptyTitle.setText("No matches");
+                    emptyHint.setText("Try a shorter name, or leave the search empty to find every archive.");
+                }
             } else if (!readable) {
                 emptyTitle.setText("Can't open this folder");
                 emptyHint.setText("Android does not allow reading this folder.");
@@ -623,11 +680,13 @@ public class MainActivity extends Activity {
 
     private void triggerSearchFromBar() {
         String query = searchInput.getText().toString().trim();
+        if (!ensureStorageAccess()) return;
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
         searchInput.clearFocus();
         animateSearchBar(false, true);
-        runSearch(query);
+        ui.removeCallbacks(liveSearchRunnable);
+        filterAndShow(query, true);
     }
 
     private void animateSearchBar(final boolean expanded, boolean animate) {
@@ -685,113 +744,218 @@ public class MainActivity extends Activity {
         searchIcon.setScaleY(1f + 0.08f * searchMorph);
     }
 
-    private void runSearch(final String rawQuery) {
-        if (!ensureStorageAccess()) return;
-        final String query = rawQuery == null ? "" : rawQuery.trim();
-        final String needle = query.toLowerCase(Locale.US);
-        final boolean archivesOnly = needle.isEmpty();
-        final File root = exteralRoot();
-        if (root == null || !root.isDirectory() || !root.canRead()) {
-            Toast.makeText(this, "Internal storage is not available", Toast.LENGTH_SHORT).show();
-            return;
+    private void ensureSearchIndex() {
+        synchronized (fileIndexLock) {
+            if (indexStarted || searchIndexCancelled || indexScanning) return;
+            indexStarted = true;
+            indexScanning = true;
+            indexTruncated = false;
+            fileIndex.clear();
         }
-        lastSearchQuery = query;
-        searchCancelled = false;
-        if (searchDialog != null) {
-            try { searchDialog.dismiss(); } catch (Exception ignored) {}
-            searchDialog = null;
-        }
-        final ProgressDialog progress = ProgressDialog.show(this, null,
-                archivesOnly ? "Finding all archives…" : "Searching files…", true, true,
-                new DialogInterface.OnCancelListener() {
-                    @Override
-                    public void onCancel(DialogInterface dialog) {
-                        searchCancelled = true;
-                    }
-                });
-        searchDialog = progress;
         Thread worker = new Thread(new Runnable() {
             @Override
             public void run() {
-                final ArrayList<File> found = new ArrayList<>();
-                boolean truncated = false;
-                final String skipData = new File(root, "Android/data").getAbsolutePath();
-                final String skipObb = new File(root, "Android/obb").getAbsolutePath();
-                ArrayDeque<File> stack = new ArrayDeque<>();
-                stack.push(root);
-                int dirs = 0;
-                while (!stack.isEmpty() && !searchCancelled && found.size() < MAX_SEARCH_RESULTS) {
-                    File dir = stack.pop();
-                    dirs++;
-                    if (dirs > MAX_SEARCH_DIRS) {
-                        truncated = true;
-                        break;
-                    }
-                    File[] children;
-                    try {
-                        children = dir.listFiles();
-                    } catch (Exception e) {
-                        children = null;
-                    }
-                    if (children == null) continue;
-                    for (File f : children) {
-                        if (searchCancelled) break;
-                        String name = f.getName();
-                        if (name.startsWith(".")) continue;
-                        if (f.isDirectory()) {
-                            String path = f.getAbsolutePath();
-                            if (path.equals(skipData) || path.equals(skipObb)) continue;
-                            stack.push(f);
-                        } else {
-                            boolean archive = isArchiveName(name);
-                            if (archivesOnly && !archive) continue;
-                            if (!needle.isEmpty() && !name.toLowerCase(Locale.US).contains(needle)) continue;
-                            found.add(f);
-                            if (found.size() >= MAX_SEARCH_RESULTS) {
-                                truncated = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                if (!stack.isEmpty() && !searchCancelled) truncated = true;
-                final boolean wasCancelled = searchCancelled;
-                final boolean wasTruncated = truncated;
-                Collections.sort(found, new Comparator<File>() {
-                    @Override
-                    public int compare(File a, File b) {
-                        boolean aa = isArchiveName(a.getName());
-                        boolean bb = isArchiveName(b.getName());
-                        if (aa != bb) return aa ? -1 : 1;
-                        int c = a.getName().compareToIgnoreCase(b.getName());
-                        if (c != 0) return c;
-                        return a.getAbsolutePath().compareToIgnoreCase(b.getAbsolutePath());
-                    }
-                });
-                final ArrayList<File> result = new ArrayList<>(found);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        finishSearch(result, query, wasTruncated, wasCancelled);
-                    }
-                });
+                buildSearchIndex();
             }
-        }, "ZipAgentSearch");
+        }, "ZipAgentSearchIndex");
         worker.setDaemon(true);
         worker.start();
     }
 
-    private void finishSearch(ArrayList<File> files, String query, boolean truncated, boolean cancelled) {
-        if (searchDialog != null) {
-            try { searchDialog.dismiss(); } catch (Exception ignored) {}
-            searchDialog = null;
+    private void appendIndex(ArrayList<File> batch) {
+        if (batch == null || batch.isEmpty()) return;
+        synchronized (fileIndexLock) {
+            fileIndex.addAll(batch);
         }
-        if (isFinishing() || isDestroyed() || cancelled) {
-            if (cancelled && !isFinishing() && !isDestroyed()) {
-                Toast.makeText(this, "Search cancelled", Toast.LENGTH_SHORT).show();
+    }
+
+    private void buildSearchIndex() {
+        final File root = exteralRoot();
+        if (root == null || !root.isDirectory() || !root.canRead()) {
+            synchronized (fileIndexLock) {
+                indexStarted = false;
+                indexScanning = false;
             }
+            runOnUiThread(indexProgressRunnable);
             return;
         }
+        final String skipData = new File(root, "Android/data").getAbsolutePath();
+        final String skipObb = new File(root, "Android/obb").getAbsolutePath();
+        final ArrayDeque<File> stack = new ArrayDeque<>();
+        stack.push(root);
+        final ArrayList<File> batch = new ArrayList<>();
+        boolean truncated = false;
+        boolean stop = false;
+        int dirs = 0;
+        int totalFiles = 0;
+        long lastUiPost = 0;
+        while (!stack.isEmpty() && !searchIndexCancelled && !stop) {
+            File dir = stack.pop();
+            dirs++;
+            if (dirs > MAX_SEARCH_DIRS) {
+                truncated = true;
+                break;
+            }
+            File[] children;
+            try {
+                children = dir.listFiles();
+            } catch (Exception e) {
+                children = null;
+            }
+            if (children == null) continue;
+            ArrayList<File> subdirs = null;
+            File download = null;
+            for (File f : children) {
+                if (searchIndexCancelled) break;
+                String name = f.getName();
+                if (name.startsWith(".")) continue;
+                if (f.isDirectory()) {
+                    String path = f.getAbsolutePath();
+                    if (path.equals(skipData) || path.equals(skipObb)) continue;
+                    if (name.equalsIgnoreCase("Download")) {
+                        download = f;
+                    } else {
+                        if (subdirs == null) subdirs = new ArrayList<>();
+                        subdirs.add(f);
+                    }
+                } else {
+                    if (totalFiles >= MAX_INDEX_FILES) {
+                        truncated = true;
+                        stop = true;
+                        break;
+                    }
+                    batch.add(f);
+                    totalFiles++;
+                    if (batch.size() >= 500) {
+                        appendIndex(batch);
+                        batch.clear();
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastUiPost >= 400) {
+                            lastUiPost = now;
+                            runOnUiThread(indexProgressRunnable);
+                        }
+                    }
+                }
+            }
+            if (stop) break;
+            if (subdirs != null) {
+                for (int i = subdirs.size() - 1; i >= 0; i--) {
+                    stack.push(subdirs.get(i));
+                }
+            }
+            if (download != null) stack.push(download);
+        }
+        appendIndex(batch);
+        if (!stack.isEmpty() && !searchIndexCancelled && !truncated) truncated = true;
+        synchronized (fileIndexLock) {
+            indexScanning = false;
+            if (truncated) indexTruncated = true;
+        }
+        runOnUiThread(indexProgressRunnable);
+    }
+
+    private void restartSearch() {
+        if (!ensureStorageAccess()) return;
+        synchronized (fileIndexLock) {
+            if (indexScanning) {
+                filterAndShow(lastSearchQuery, true);
+                return;
+            }
+            fileIndex.clear();
+            indexStarted = false;
+            indexTruncated = false;
+        }
+        ensureSearchIndex();
+        filterAndShow(lastSearchQuery, true);
+    }
+
+    private void filterAndShow(final String rawQuery, final boolean manual) {
+        if (!storageAllowed) return;
+        final String query = rawQuery == null ? "" : rawQuery.trim();
+        final String needle = query.toLowerCase(Locale.US);
+        final boolean archivesOnly = needle.isEmpty();
+        lastSearchQuery = query;
+        if (manual || !archivesOnly) ensureSearchIndex();
+        final int generation = ++searchGeneration;
+        final ArrayList<File> snapshot;
+        synchronized (fileIndexLock) {
+            snapshot = new ArrayList<>(fileIndex);
+        }
+        if (snapshot.isEmpty()) {
+            showSearchResults(new ArrayList<File>(), query, indexTruncated, generation);
+            return;
+        }
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ArrayList<File> archives = new ArrayList<>();
+                final ArrayList<File> others = new ArrayList<>();
+                boolean truncated = false;
+                for (File f : snapshot) {
+                    String name = f.getName();
+                    boolean archive = isArchiveName(name);
+                    if (archivesOnly && !archive) continue;
+                    if (!needle.isEmpty() && !name.toLowerCase(Locale.US).contains(needle)) continue;
+                    if (archive) {
+                        if (archives.size() < MAX_SEARCH_RESULTS) {
+                            archives.add(f);
+                        } else {
+                            truncated = true;
+                            if (archivesOnly) break;
+                        }
+                    } else {
+                        if (others.size() < MAX_SEARCH_RESULTS) {
+                            others.add(f);
+                        } else {
+                            truncated = true;
+                        }
+                    }
+                    if (!archivesOnly && archives.size() >= MAX_SEARCH_RESULTS && others.size() >= MAX_SEARCH_RESULTS) {
+                        truncated = true;
+                        break;
+                    }
+                }
+                sortFilesByName(archives);
+                sortFilesByName(others);
+                final ArrayList<File> result = new ArrayList<>();
+                for (File f : archives) {
+                    if (result.size() >= MAX_SEARCH_RESULTS) break;
+                    result.add(f);
+                }
+                for (File f : others) {
+                    if (result.size() >= MAX_SEARCH_RESULTS) {
+                        truncated = true;
+                        break;
+                    }
+                    result.add(f);
+                }
+                final boolean wasTruncated = truncated || indexTruncated;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (generation != searchGeneration) return;
+                        showSearchResults(result, query, wasTruncated, generation);
+                    }
+                });
+            }
+        }, "ZipAgentSearchFilter");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static void sortFilesByName(ArrayList<File> files) {
+        Collections.sort(files, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                int c = a.getName().compareToIgnoreCase(b.getName());
+                if (c != 0) return c;
+                return a.getAbsolutePath().compareToIgnoreCase(b.getAbsolutePath());
+            }
+        });
+    }
+
+    private void showSearchResults(ArrayList<File> files, String query, boolean truncated, int generation) {
+        if (generation != searchGeneration || isFinishing() || isDestroyed()) return;
         searchMode = true;
         searchTruncated = truncated;
         searchTitle = query.isEmpty() ? "All archives" : "Search: " + query;
@@ -815,11 +979,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        searchCancelled = true;
-        if (searchDialog != null) {
-            try { searchDialog.dismiss(); } catch (Exception ignored) {}
-            searchDialog = null;
-        }
+        searchIndexCancelled = true;
+        searchGeneration++;
+        ui.removeCallbacks(liveSearchRunnable);
+        ui.removeCallbacks(indexProgressRunnable);
         super.onDestroy();
     }
 

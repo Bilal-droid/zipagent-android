@@ -26,8 +26,8 @@ JAVAC="${JAVAC:-javac}"
 JAVA="${JAVA:-java}"
 KEYSTORE="${KEYSTORE:-$APP/keystore/debug.keystore}"
 ENGINE="${ENGINE:-$SRC/target/release/zipagent}"
-VERSION_CODE="${VERSION_CODE:-5}"
-VERSION_NAME="${VERSION_NAME:-0.1.20}"
+VERSION_CODE="${VERSION_CODE:-6}"
+VERSION_NAME="${VERSION_NAME:-0.1.21}"
 
 if [ "$1" = "rust" ] || [ "$1" = "all" ]; then
   (cd "$SRC" && cargo build --release -p zipagent --features android-storage)
