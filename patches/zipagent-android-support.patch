@@ -1,0 +1,330 @@
+--- a/crates/cli/Cargo.toml
++++ b/crates/cli/Cargo.toml
+@@ -20,7 +20,7 @@
+ clap = { version = "4", features = ["derive", "env"] }
+ clap_complete = "4.6.11"
+ clap_mangen = "0.3.3"
+-ctrlc = "3.5.2"
++ctrlc = { version = "3.5.2", features = ["termination"] }
+ indicatif = "0.18.6"
+ rpassword = "7.5.4"
+ serde.workspace = true
+@@ -28,6 +28,7 @@
+ time = { version = "0.3.55", features = ["formatting"] }
+ 
+ [features]
++android-storage = ["zipagent-core/android-storage"]
+ # RAR archives, through UnRAR's C++ source and its own license; see
+ # zipagent-core. Off by default, on in the release builds.
+ rar = ["zipagent-core/rar"]
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -2553,6 +2553,10 @@
+     if !keep {
+         bar.set_message(format!("archive: {}", human(journal.committed_len)));
+     }
++    let plain = PlainProgress::new(journal.total_size, "Extracting");
++    if let Some(p) = &plain {
++        p.emit(journal.total_size.saturating_sub(job.remaining_size()));
++    }
+ 
+     let output = journal.output.clone();
+     let count = job.item_count();
+@@ -2572,18 +2576,34 @@
+         .map(|i| i.path.clone())
+         .collect();
+     let (b1, b2) = (bar.clone(), bar.clone());
++    let (p1, p2) = (plain.clone(), plain.clone());
+     let run = Run {
+         job,
+         journal,
+         paths,
+         stop: &STOP,
+         progress: Progress {
+-            on_bytes: Box::new(move |n| b1.inc(n)),
+-            on_commit: Box::new(move |len| b2.set_message(format!("archive: {}", human(len)))),
++            on_bytes: Box::new(move |n| {
++                b1.inc(n);
++                if let Some(p) = &p1 {
++                    p.add(n);
++                }
++            }),
++            on_commit: Box::new(move |len| {
++                b2.set_message(format!("archive: {}", human(len)));
++                if let Some(p) = &p2 {
++                    p.shrink(len);
++                }
++            }),
+         },
+         keep_free,
+     };
+     let outcome = run.execute();
++    if let Ok(Outcome::Finished(_)) = &outcome
++        && let Some(p) = &plain
++    {
++        p.finish();
++    }
+     bar.finish_and_clear();
+ 
+     match outcome {
+@@ -2850,6 +2870,59 @@
+     Ok(())
+ }
+ 
++/// Progress for a parent process that reads stderr, such as the Android
++/// app: one line per update, prefixed so it can be told apart from messages.
++struct PlainProgress {
++    total: u64,
++    done: std::sync::atomic::AtomicU64,
++    prefix: &'static str,
++    last: std::sync::Mutex<Instant>,
++}
++
++impl PlainProgress {
++    fn new(total: u64, prefix: &'static str) -> Option<Arc<Self>> {
++        (std::env::var_os("ZIPAGENT_PLAIN_PROGRESS").is_some()).then(|| {
++            Arc::new(Self {
++                total,
++                done: std::sync::atomic::AtomicU64::new(0),
++                prefix,
++                last: std::sync::Mutex::new(Instant::now() - Duration::from_secs(1)),
++            })
++        })
++    }
++
++    fn add(&self, n: u64) {
++        let done = self
++            .done
++            .fetch_add(n, std::sync::atomic::Ordering::Relaxed)
++            .saturating_add(n);
++        self.emit(done);
++    }
++
++    fn shrink(&self, len: u64) {
++        let _ = len;
++    }
++
++    fn finish(&self) {
++        let done = self.total;
++        let mut err = io::stderr().lock();
++        let _ = writeln!(err, "\x1eZIPAGENT-PROGRESS {} {} {}", done, self.total, self.prefix);
++        let _ = err.flush();
++    }
++
++    fn emit(&self, done: u64) {
++        let now = Instant::now();
++        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
++        if now.duration_since(*last) < Duration::from_millis(120) {
++            return;
++        }
++        *last = now;
++        let mut err = io::stderr().lock();
++        let _ = writeln!(err, "\x1eZIPAGENT-PROGRESS {} {} {}", done, self.total, self.prefix);
++        let _ = err.flush();
++    }
++}
++
+ fn progress_bar(total: u64, prefix: &'static str) -> ProgressBar {
+     if QUIET.load(Ordering::Relaxed) {
+         return ProgressBar::hidden();
+--- a/crates/core/Cargo.toml
++++ b/crates/core/Cargo.toml
+@@ -63,6 +63,8 @@
+ tempfile.workspace = true
+ 
+ [features]
++# Android storage rules on a musl build used by the Android app wrapper.
++android-storage = []
+ # Which 7z coders this build decodes. Each one turns on the decoder in
+ # sevenz-rust2 and lets `archive::sevenz` accept the method, so a coder can
+ # never be accepted without a decoder behind it. The workspace dependency
+--- a/crates/core/src/folders.rs
++++ b/crates/core/src/folders.rs
+@@ -157,7 +157,7 @@
+     let dir = platform::open_folder_no_follow(&path)?;
+     platform::apply_mode(&dir, f.mode)?;
+     if let Some(t) = f.mtime.and_then(from_epoch) {
+-        dir.set_modified(t)?;
++        platform::set_folder_modified(&dir, t)?;
+     }
+     Ok(())
+ }
+--- a/crates/core/src/platform/android.rs
++++ b/crates/core/src/platform/android.rs
+@@ -6,6 +6,7 @@
+ use std::io;
+ use std::os::fd::AsRawFd;
+ use std::path::Path;
++use std::time::SystemTime;
+ 
+ pub use super::linux::*;
+ 
+@@ -25,6 +26,10 @@
+     let e = io::Error::last_os_error();
+     match e.raw_os_error() {
+         Some(libc::EWOULDBLOCK) => Err(io::ErrorKind::WouldBlock.into()),
++        // Android's shared storage (FUSE) does not implement flock at all
++        // on some devices, returning ENOSYS. The lock is advisory, so a
++        // filesystem that cannot hold one still gets the writable file.
++        Some(libc::ENOSYS | libc::EOPNOTSUPP | libc::ENOLCK) => Ok(file),
+         _ => Err(e),
+     }
+ }
+@@ -36,10 +41,38 @@
+ /// is refused up front instead.
+ pub const SYMLINKS: bool = false;
+ 
+-/// An app has no home folder to keep state in, and nothing should be
+-/// written before the app has said where, so there is none yet.
++/// The Android app passes a private, writable folder for the extraction
++/// records ZipAgent keeps so it can tell its own resume from a planted
++/// journal. Without it there is no safe place to keep them.
+ pub fn state_dir() -> Option<std::path::PathBuf> {
+-    None
++    std::env::var_os("ZIPAGENT_STATE_DIR")
++        .filter(|v| !v.is_empty())
++        .map(std::path::PathBuf::from)
++}
++
++/// Android's shared storage (FUSE) refuses to set a folder's modified time
++/// with EACCES/EPERM, and its stored timestamps are not reliable anyway.
++/// Extraction has already finished successfully, so keep going without it.
++pub fn set_folder_modified(dir: &File, t: SystemTime) -> io::Result<()> {
++    match dir.set_modified(t) {
++        Ok(()) => Ok(()),
++        Err(e)
++            if matches!(
++                e.raw_os_error(),
++                Some(
++                    libc::EACCES
++                        | libc::EPERM
++                        | libc::EOPNOTSUPP
++                        | libc::ENOSYS
++                        | libc::EINVAL
++                        | libc::EROFS
++                )
++            ) =>
++        {
++            Ok(())
++        }
++        Err(e) => Err(e),
++    }
+ }
+ 
+ /// Shared storage is a FUSE file system, where `syncfs` does not reach the
+@@ -67,13 +100,19 @@
+     loop {
+         let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+         // SAFETY: the descriptor is open for as long as `file` is.
+-        if unsafe { libc::fallocate64(file.as_raw_fd(), mode, off, len) } == 0 {
++        #[cfg(target_os = "android")]
++        let r = unsafe { libc::fallocate64(file.as_raw_fd(), mode, off, len) };
++        // musl's libc has no fallocate64 wrapper; off_t is 64-bit on the
++        // 64-bit targets this build is used for.
++        #[cfg(not(target_os = "android"))]
++        let r = unsafe { libc::fallocate(file.as_raw_fd(), mode, off, len) };
++        if r == 0 {
+             return Ok(true);
+         }
+         let e = io::Error::last_os_error();
+         match e.raw_os_error() {
+             Some(libc::EINTR) => continue,
+-            Some(libc::EOPNOTSUPP | libc::ENOSYS) => return Ok(false),
++            Some(libc::EOPNOTSUPP | libc::ENOSYS | libc::EINVAL) => return Ok(false),
+             _ => return Err(e),
+         }
+     }
+--- a/crates/core/src/platform/linux.rs
++++ b/crates/core/src/platform/linux.rs
+@@ -11,10 +11,10 @@
+ #[cfg(feature = "rar")]
+ pub(crate) use super::unix::file_id;
+ pub(crate) use super::unix::file_link_count;
+-#[cfg(target_os = "linux")]
++#[cfg(all(target_os = "linux", not(feature = "android-storage")))]
+ pub use super::unix::open_exclusive;
+ // Android has its own, in `android.rs`.
+-#[cfg(target_os = "linux")]
++#[cfg(all(target_os = "linux", not(feature = "android-storage")))]
+ pub use super::unix::{SYMLINKS, name_problem};
+ 
+ pub use super::unix::{
+--- a/crates/core/src/platform/macos.rs
++++ b/crates/core/src/platform/macos.rs
+@@ -16,7 +16,8 @@
+     name_problem, names, open_exclusive, open_existing_no_follow, open_folder_no_follow,
+     open_read_no_follow, open_source, others_can_read, path_identity, path_len, read_back_open,
+     read_back_read, remove_same, rename_flushed, same_file, same_filesystem, set_len_now,
+-    symlink_is_ours, sync_dir, unlock_file, unlock_folder, unread_cause, zip_link_target, zip_mode,
++    set_folder_modified, symlink_is_ours, sync_dir, unlock_file, unlock_folder, unread_cause,
++    zip_link_target, zip_mode,
+ };
+ 
+ /// Renames `from` to `to`, failing with `AlreadyExists` instead of
+--- a/crates/core/src/platform/mod.rs
++++ b/crates/core/src/platform/mod.rs
+@@ -13,14 +13,14 @@
+ #[cfg(all(test, unix))]
+ pub use unix::link_folder;
+ 
+-#[cfg(any(target_os = "linux", target_os = "android"))]
++#[cfg(any(target_os = "linux", target_os = "android", feature = "android-storage"))]
+ mod linux;
+-#[cfg(target_os = "linux")]
++#[cfg(all(target_os = "linux", not(feature = "android-storage")))]
+ pub use linux::*;
+ 
+-#[cfg(target_os = "android")]
++#[cfg(any(target_os = "android", feature = "android-storage"))]
+ mod android;
+-#[cfg(target_os = "android")]
++#[cfg(any(target_os = "android", feature = "android-storage"))]
+ pub use android::*;
+ 
+ #[cfg(target_os = "macos")]
+--- a/crates/core/src/platform/unix.rs
++++ b/crates/core/src/platform/unix.rs
+@@ -319,7 +319,7 @@
+ /// Unix filesystems take any name without `/` or NUL, which path parsing
+ /// already rules out, up to 255 bytes. A file is first written under its
+ /// name plus `.zipagent-part`, so that has to fit too.
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", feature = "android-storage")))]
+ pub fn name_problem(name: &str) -> Option<&'static str> {
+     if super::android_rules_forced() {
+         return android_name_problem(name);
+@@ -349,7 +349,7 @@
+ 
+ /// Whether a symbolic link can be made where the output goes. Shared storage
+ /// on Android cannot hold one.
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", feature = "android-storage")))]
+ pub const SYMLINKS: bool = true;
+ 
+ /// How long `path` is, in the units [`MAX_PATH_LEN`](super::MAX_PATH_LEN)
+@@ -368,6 +368,12 @@
+         Some(mode) => file.set_permissions(fs::Permissions::from_mode(mode & 0o777)),
+         None => Ok(()),
+     }
++}
++
++/// Gives a folder the modified time an archive records. Shared storage in
++/// the Android app may refuse this; `android.rs` tolerates that.
++pub fn set_folder_modified(dir: &File, t: SystemTime) -> io::Result<()> {
++    dir.set_modified(t)
+ }
+ 
+ pub fn create_symlink(link: &Path, target: &Path) -> io::Result<()> {
+--- a/crates/core/src/platform/windows.rs
++++ b/crates/core/src/platform/windows.rs
+@@ -943,6 +943,10 @@
+     Some(String::from_utf16_lossy(&buf[..len as usize]))
+ }
+ 
++pub fn set_folder_modified(dir: &File, t: std::time::SystemTime) -> io::Result<()> {
++    dir.set_modified(t)
++}
++
+ pub fn apply_mode(_file: &File, _mode: Option<u32>) -> io::Result<()> {
+     Ok(())
+ }

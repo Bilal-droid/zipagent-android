@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0E0C1A</color>
+    <color name="surface">#191627</color>
+    <color name="surface_alt">#242036</color>
+    <color name="text_primary">#F3F0FF</color>
+    <color name="text_secondary">#A6A1C2</color>
+    <color name="divider">#2E2944</color>
+    <color name="accent">#A78BFA</color>
+    <color name="accent_pressed">#8B5CF6</color>
+    <color name="accent_soft">#2A2144</color>
+    <color name="accent_text">#C4B5FD</color>
+    <color name="success">#86EFAC</color>
+    <color name="success_soft">#12351F</color>
+    <color name="error">#FCA5A5</color>
+    <color name="error_soft">#3A1414</color>
+    <color name="warning_bg">#2D2412</color>
+    <color name="warning_border">#6B5320</color>
+    <color name="warning_text">#FCD34D</color>
+    <color name="header_start">#0B0A1A</color>
+    <color name="header_end">#2A156B</color>
+    <color name="on_header">#FFFFFF</color>
+    <color name="on_header_muted">#B9B3DA</color>
+    <color name="log_bg">#0B0A16</color>
+    <color name="log_text">#CFCBE4</color>
+    <color name="chip_bg">#262138</color>
+    <color name="row_pressed">#2B2640</color>
+    <color name="icon_folder">#A78BFA</color>
+    <color name="icon_archive">#A78BFA</color>
+    <color name="icon_file">#6B6880</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>

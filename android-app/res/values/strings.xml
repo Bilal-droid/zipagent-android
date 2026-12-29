@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZipAgent</string>
+    <string name="app_tagline">Extract huge archives in place</string>
+    <string name="storage_title">File access needed</string>
+    <string name="storage_detail">Allow ZipAgent to read and write archives anywhere on this phone. Extraction happens next to the archive.</string>
+    <string name="storage_button">Allow access</string>
+    <string name="storage_granted">File access allowed</string>
+    <string name="download">Download</string>
+    <string name="storage_root">Internal storage</string>
+    <string name="refresh">Refresh</string>
+    <string name="empty_folder">No files here</string>
+    <string name="empty_folder_hint">Put archives in Download or browse another folder.</string>
+    <string name="footer_note">Extracts ZIP, 7z, TAR, gz, bz2, xz, zst and split archives. Large archives can be removed as their files are extracted.</string>
+    <string name="up">Up</string>
+    <string name="more">More</string>
+    <string name="extract">Extract</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="stop">Stop</string>
+    <string name="close">Close</string>
+    <string name="ok">OK</string>
+    <string name="password_hint">Password (if encrypted)</string>
+    <string name="keep_archive">Keep archive (standard extraction)</string>
+    <string name="verify_first">Verify archive before extracting</string>
+    <string name="skip_damaged">Skip damaged entries (saves partial files as .damaged)</string>
+    <string name="reserved_space">Reserved free space (GB)</string>
+    <string name="folder">Folder</string>
+    <string name="archive">Archive</string>
+    <string name="file">File</string>
+    <string name="not_archive">This file does not look like a supported archive</string>
+    <string name="extracting">Extracting</string>
+    <string name="preparing">Checking the archive and free space…</string>
+    <string name="stopping">Stopping…</string>
+    <string name="stopped">Stopped. Run the same extraction again to continue where it left off.</string>
+    <string name="completed">Extraction complete</string>
+    <string name="failed">Extraction failed</string>
+    <string name="restore_partial">Restore partial archive</string>
+    <string name="about_title">About ZipAgent</string>
+    <string name="about_text">ZipAgent extracts ZIP, 7z, TAR and compressed TAR archives in place. It removes each finished part of the archive as it goes, so a large archive needs only room for the files it holds.\n\nOpen source, MIT or Apache-2.0. Powered by zipagent-core 0.1.16.</string>
+</resources>
